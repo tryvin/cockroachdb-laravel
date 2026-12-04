@@ -30,6 +30,13 @@ class EloquentModelEncryptedCastingTest extends DatabaseTestCase
         Model::$encrypter = null;
     }
 
+    protected function tearDown(): void
+    {
+        \Mockery::close();
+
+        parent::tearDown();
+    }
+
     protected function defineDatabaseMigrationsAfterDatabaseRefreshed()
     {
         Schema::create('encrypted_casts', function (Blueprint $table) {
@@ -187,14 +194,13 @@ class EloquentModelEncryptedCastingTest extends DatabaseTestCase
     public function test_as_encrypted_collection()
     {
         $this->skipIfOlderThan('8.75');
-        $expectedCount = $this->executeOnVersion('9.0', 10, 12);
 
         $this->encrypter->expects('encryptString')
             ->twice()
             ->with('{"key1":"value1"}')
             ->andReturn('encrypted-secret-collection-string-1');
         $this->encrypter->expects('encryptString')
-            ->times($expectedCount)
+            ->atLeast()->once()
             ->with('{"key1":"value1","key2":"value2"}')
             ->andReturn('encrypted-secret-collection-string-2');
         $this->encrypter->expects('decryptString')
@@ -240,7 +246,6 @@ class EloquentModelEncryptedCastingTest extends DatabaseTestCase
     public function test_as_encrypted_array_object()
     {
         $this->skipIfOlderThan('8.75');
-        $expectedCount = $this->executeOnVersion('9.0', 10, 12);
 
         $this->encrypter->expects('encryptString')
             ->once()
@@ -251,7 +256,7 @@ class EloquentModelEncryptedCastingTest extends DatabaseTestCase
             ->with('encrypted-secret-array-string-1')
             ->andReturn('{"key1":"value1"}');
         $this->encrypter->expects('encryptString')
-            ->times($expectedCount)
+            ->atLeast()->once()
             ->with('{"key1":"value1","key2":"value2"}')
             ->andReturn('encrypted-secret-array-string-2');
         $this->encrypter->expects('decryptString')

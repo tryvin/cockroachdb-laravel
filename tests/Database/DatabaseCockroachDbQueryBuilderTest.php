@@ -2,7 +2,7 @@
 
 namespace YlsIdeas\CockroachDb\Tests\Database;
 
-use Illuminate\Database\ConnectionInterface;
+use Illuminate\Database\Connection;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\Query\Expression as Raw;
 use Illuminate\Database\Query\Grammars\Grammar;
@@ -10,7 +10,6 @@ use Illuminate\Database\Query\Processors\Processor;
 use Mockery as m;
 use PHPUnit\Framework\TestCase;
 use YlsIdeas\CockroachDb\Exceptions\FeatureNotSupportedException;
-use YlsIdeas\CockroachDb\Processor\CockroachDbProcessor;
 use YlsIdeas\CockroachDb\Query\CockroachGrammar;
 
 class DatabaseCockroachDbQueryBuilderTest extends TestCase
@@ -137,33 +136,18 @@ class DatabaseCockroachDbQueryBuilderTest extends TestCase
 
     protected function getConnection()
     {
-        $connection = m::mock(ConnectionInterface::class);
+        $connection = m::mock(Connection::class);
         $connection->shouldReceive('getDatabaseName')->andReturn('database');
+        $connection->shouldReceive('getTablePrefix')->andReturn('');
 
         return $connection;
     }
 
-    protected function getBuilder()
-    {
-        $grammar = new Grammar();
-        $processor = m::mock(Processor::class);
-
-        return new Builder($this->getConnection(), $grammar, $processor);
-    }
-
     protected function getCockroachDbBuilder()
     {
-        $grammar = new CockroachGrammar();
+        $grammar = new CockroachGrammar($this->getConnection());
         $processor = m::mock(Processor::class);
 
         return new Builder($this->getConnection(), $grammar, $processor);
-    }
-
-    protected function getCockroachDbBuilderWithProcessor()
-    {
-        $grammar = new CockroachGrammar();
-        $processor = new CockroachDbProcessor();
-
-        return new Builder(m::mock(ConnectionInterface::class), $grammar, $processor);
     }
 }
