@@ -19,6 +19,7 @@ class CockroachDbConnector extends PostgresConnector implements ConnectorInterfa
         $connection = parent::connect($config);
 
         $connection->prepare('SET autocommit_before_ddl = off;')->execute();
+        $connection->prepare('SET create_table_with_schema_locked = off;')->execute();
 
         return $connection;
     }

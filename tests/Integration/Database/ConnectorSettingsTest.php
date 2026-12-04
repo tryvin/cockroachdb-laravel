@@ -13,6 +13,13 @@ class ConnectorSettingsTest extends DatabaseTestCase
         $this->assertSame('off', strtolower((string) $value));
     }
 
+    public function test_connection_disables_schema_locking_on_new_tables(): void
+    {
+        $value = DB::connection()->scalar('SHOW create_table_with_schema_locked');
+
+        $this->assertSame('off', strtolower((string) $value));
+    }
+
     public function test_schema_changes_roll_back_with_the_transaction(): void
     {
         $connection = DB::connection();
