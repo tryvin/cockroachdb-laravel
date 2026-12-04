@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        php: [ 8.3, 8.4, 8.5 ]
+        php: [ 8.4, 8.5 ]
         cockroachdb: [ v25.4.22, v26.4.2 ]
         dependencies: [ stable, lowest ]
 
