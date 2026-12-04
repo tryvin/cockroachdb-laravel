@@ -10,14 +10,6 @@ use YlsIdeas\CockroachDb\Exceptions\FeatureNotSupportedException;
 class CockroachDbGrammar extends PostgresGrammar
 {
     /**
-     * CockroachDB commits a transaction as soon as it hits DDL, so wrapping
-     * migrations in one breaks the commit Laravel issues afterwards.
-     *
-     * @var bool
-     */
-    protected $transactions = false;
-
-    /**
      * Compile the query to determine the tables.
      *
      * CockroachDB doesn't yet support pg_total_relation_size()
