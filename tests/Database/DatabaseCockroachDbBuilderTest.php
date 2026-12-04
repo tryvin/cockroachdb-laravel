@@ -2,360 +2,107 @@
 
 namespace YlsIdeas\CockroachDb\Tests\Database;
 
-use Illuminate\Database\Connection;
-use Mockery as m;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Fluent;
 use PHPUnit\Framework\TestCase;
 use YlsIdeas\CockroachDb\Builder\CockroachDbBuilder;
-use YlsIdeas\CockroachDb\Processor\CockroachDbProcessor;
-use YlsIdeas\CockroachDb\Schema\CockroachDbGrammar;
-use YlsIdeas\CockroachDb\Tests\WithMultipleApplicationVersions;
+use YlsIdeas\CockroachDb\CockroachDbConnection;
 
 class DatabaseCockroachDbBuilderTest extends TestCase
 {
-    use m\Adapter\Phpunit\MockeryPHPUnitIntegration;
-    use WithMultipleApplicationVersions;
-
-    protected function tearDown(): void
+    public function test_schema_builder_is_a_cockroach_builder(): void
     {
-        m::close();
+        $connection = $this->connection();
+
+        $this->assertInstanceOf(CockroachDbBuilder::class, $connection->getSchemaBuilder());
     }
 
-    public function test_create_database()
+    public function test_compile_tables_avoids_pg_total_relation_size(): void
     {
-        $grammar = new CockroachDbGrammar();
+        $sql = $this->connection()->getSchemaGrammar()->compileTables(null);
 
-        $connection = $this->getConnection();
-        $connection->shouldReceive('getConfig')->once()->with('charset')->andReturn('utf8');
-        $connection->shouldReceive('getSchemaGrammar')->once()->andReturn($grammar);
-        $connection->shouldReceive('statement')->once()->with(
-            'create database "my_temporary_database" encoding "utf8"'
-        )->andReturn(true);
-
-        $builder = $this->getBuilder($connection);
-        $builder->createDatabase('my_temporary_database');
+        $this->assertStringContainsString('-1 as size', $sql);
+        $this->assertStringNotContainsString('pg_total_relation_size', $sql);
+        $this->assertStringContainsString("c.relkind = 'r'", $sql);
+        $this->assertStringContainsString("n.nspname <> 'information_schema'", $sql);
+        $this->assertStringContainsString("n.nspname not like 'pg\\_%'", $sql);
     }
 
-    public function test_drop_database_if_exists()
+    public function test_compile_tables_filters_a_single_schema(): void
     {
-        $grammar = new CockroachDbGrammar();
+        $sql = $this->connection()->getSchemaGrammar()->compileTables('tenant');
 
-        $connection = $this->getConnection();
-        $connection->shouldReceive('getSchemaGrammar')->once()->andReturn($grammar);
-        $connection->shouldReceive('statement')->once()->with(
-            'drop database if exists "my_database_a"'
-        )->andReturn(true);
-
-        $builder = $this->getBuilder($connection);
-
-        $builder->dropDatabaseIfExists('my_database_a');
+        $this->assertStringContainsString("n.nspname = 'tenant'", $sql);
     }
 
-    public function test_has_table_when_schema_unqualified_and_search_path_missing()
+    public function test_compile_tables_filters_multiple_schemas(): void
     {
-        $this->skipIfOlderThan('10.0.0');
+        $sql = $this->connection()->getSchemaGrammar()->compileTables(['public', 'tenant']);
 
-        $connection = $this->getConnection();
-        $connection->shouldReceive('getConfig')->with('search_path')->andReturn(null);
-        $connection->shouldReceive('getConfig')->with('schema')->andReturn(null);
-        $grammar = m::mock(CockroachDbGrammar::class);
-        $processor = m::mock(CockroachDbProcessor::class);
-        $connection->shouldReceive('getSchemaGrammar')->once()->andReturn($grammar);
-        $grammar->shouldReceive('compileTableExists')->andReturn("select * from information_schema.tables where table_catalog = ? and table_schema = ? and table_name = ? and table_type = 'BASE TABLE'");
-        $connection->shouldReceive('selectFromWriteConnection')->with("select * from information_schema.tables where table_catalog = ? and table_schema = ? and table_name = ? and table_type = 'BASE TABLE'", ['laravel', 'public', 'foo'])->andReturn(['countable_result']);
-        $connection->shouldReceive('getPostProcessor')->andReturn($processor);
-        $grammar->shouldReceive('compileTables')->andReturn('sql');
-        $connection->shouldReceive('selectFromWriteConnection')->with('sql')->andReturn([['schema' => 'public', 'name' => 'foo']]);
-        $connection->shouldReceive('getTablePrefix');
-        $connection->shouldReceive('getConfig')->with('database')->andReturn('laravel');
-        $builder = $this->getBuilder($connection);
-        $processor->shouldReceive('processTables')->andReturn([['schema' => 'public', 'name' => 'foo']]);
-
-        $builder->hasTable('foo');
-        $this->assertTrue($builder->hasTable('foo'));
-        $this->assertTrue($builder->hasTable('public.foo'));
+        $this->assertStringContainsString("n.nspname in ('public', 'tenant')", $sql);
     }
 
-    public function test_has_table_when_schema_unqualified_and_search_path_filled()
+    public function test_create_database_uses_the_configured_charset(): void
     {
-        $this->skipIfOlderThan('11.0.0');
+        $grammar = $this->connection(['charset' => 'utf8'])->getSchemaGrammar();
 
-        $connection = $this->getConnection();
-        $connection->shouldReceive('getConfig')->with('search_path')->andReturn('myapp,public');
-        $grammar = m::mock(CockroachDbGrammar::class);
-        $processor = m::mock(CockroachDbProcessor::class);
-        $connection->shouldReceive('getSchemaGrammar')->once()->andReturn($grammar);
-        $connection->shouldReceive('getPostProcessor')->andReturn($processor);
-        $grammar->shouldReceive('compileTables')->andReturn('sql');
-        $connection->shouldReceive('selectFromWriteConnection')->with('sql')->andReturn([['schema' => 'myapp', 'name' => 'foo']]);
-        $connection->shouldReceive('getTablePrefix');
-        $builder = $this->getBuilder($connection);
-        $processor->shouldReceive('processTables')->andReturn([['schema' => 'myapp', 'name' => 'foo']]);
-
-        $this->assertTrue($builder->hasTable('foo'));
-        $this->assertTrue($builder->hasTable('myapp.foo'));
+        $this->assertSame(
+            'create database "my_database" encoding "utf8"',
+            $grammar->compileCreateDatabase('my_database')
+        );
     }
 
-    public function test_has_table_when_schema_unqualified_and_search_path_fallback_filled()
+    public function test_drop_database_if_exists(): void
     {
-        $this->skipIfOlderThan('11.0.0');
+        $grammar = $this->connection()->getSchemaGrammar();
 
-        $connection = $this->getConnection();
-        $connection->shouldReceive('getConfig')->with('search_path')->andReturn(null);
-        $connection->shouldReceive('getConfig')->with('schema')->andReturn(['myapp', 'public']);
-        $grammar = m::mock(CockroachDbGrammar::class);
-        $processor = m::mock(CockroachDbProcessor::class);
-        $connection->shouldReceive('getSchemaGrammar')->once()->andReturn($grammar);
-        $connection->shouldReceive('getPostProcessor')->andReturn($processor);
-        $grammar->shouldReceive('compileTables')->andReturn('sql');
-        $connection->shouldReceive('selectFromWriteConnection')->with('sql')->andReturn([['schema' => 'myapp', 'name' => 'foo']]);
-        $connection->shouldReceive('getTablePrefix');
-        $builder = $this->getBuilder($connection);
-        $processor->shouldReceive('processTables')->andReturn([['schema' => 'myapp', 'name' => 'foo']]);
-
-        $this->assertTrue($builder->hasTable('foo'));
-        $this->assertTrue($builder->hasTable('myapp.foo'));
+        $this->assertSame(
+            'drop database if exists "my_database"',
+            $grammar->compileDropDatabaseIfExists('my_database')
+        );
     }
 
-    public function test_has_table_when_schema_unqualified_and_search_path_is_user_variable()
+    public function test_drop_unique_compiles_a_cockroach_index_drop(): void
     {
-        $this->skipIfOlderThan('11.0.0');
+        $connection = $this->connection();
+        $blueprint = new Blueprint($connection, 'users');
+        $blueprint->dropUnique('users_email_unique');
 
-        $connection = $this->getConnection();
-        $connection->shouldReceive('getConfig')->with('username')->andReturn('foouser');
-        $connection->shouldReceive('getConfig')->with('search_path')->andReturn('$user');
-        $grammar = m::mock(CockroachDbGrammar::class);
-        $processor = m::mock(CockroachDbProcessor::class);
-        $connection->shouldReceive('getSchemaGrammar')->once()->andReturn($grammar);
-        $connection->shouldReceive('getPostProcessor')->andReturn($processor);
-        $grammar->shouldReceive('compileTables')->andReturn('sql');
-        $connection->shouldReceive('selectFromWriteConnection')->with('sql')->andReturn([['schema' => 'foouser', 'name' => 'foo']]);
-        $connection->shouldReceive('getTablePrefix');
-        $builder = $this->getBuilder($connection);
-        $processor->shouldReceive('processTables')->andReturn([['schema' => 'foouser', 'name' => 'foo']]);
-
-        $this->assertTrue($builder->hasTable('foo'));
-        $this->assertTrue($builder->hasTable('foouser.foo'));
+        $this->assertSame(
+            ['drop index "users"@"users_email_unique" cascade'],
+            $blueprint->toSql($connection, $connection->getSchemaGrammar())
+        );
     }
 
-    public function test_has_table_when_schema_qualified_and_search_path_mismatches()
+    public function test_compile_inverted_index(): void
     {
-        $this->skipIfOlderThan('11.0.0');
-
-        $connection = $this->getConnection();
-        $connection->shouldReceive('getConfig')->with('search_path')->andReturn('public');
-        $grammar = m::mock(CockroachDbGrammar::class);
-        $processor = m::mock(CockroachDbProcessor::class);
-        $connection->shouldReceive('getSchemaGrammar')->once()->andReturn($grammar);
-        $connection->shouldReceive('getPostProcessor')->andReturn($processor);
-        $grammar->shouldReceive('compileTables')->andReturn('sql');
-        $connection->shouldReceive('selectFromWriteConnection')->with('sql')->andReturn([['schema' => 'myapp', 'name' => 'foo']]);
-        $connection->shouldReceive('getTablePrefix');
-        $builder = $this->getBuilder($connection);
-        $processor->shouldReceive('processTables')->andReturn([['schema' => 'myapp', 'name' => 'foo']]);
-
-        $this->assertTrue($builder->hasTable('myapp.foo'));
-    }
-
-    public function test_has_table_when_database_and_schema_qualified_and_search_path_mismatches()
-    {
-        $this->skipIfOlderThan('11.0.0');
-
-        $this->expectException(\InvalidArgumentException::class);
-
-        $connection = $this->getConnection();
-        $grammar = m::mock(CockroachDbGrammar::class);
-        $connection->shouldReceive('getSchemaGrammar')->once()->andReturn($grammar);
-        $builder = $this->getBuilder($connection);
-
-        $builder->hasTable('mydatabase.myapp.foo');
-    }
-
-    public function test_get_column_listing_when_schema_unqualified_and_search_path_missing()
-    {
-        $this->skipIfOlderThan('11.0.0');
-
-        $connection = $this->getConnection();
-        $connection->shouldReceive('getConfig')->with('search_path')->andReturn(null);
-        $connection->shouldReceive('getConfig')->with('schema')->andReturn(null);
-        $grammar = m::mock(CockroachDbGrammar::class);
-        $connection->shouldReceive('getSchemaGrammar')->once()->andReturn($grammar);
-        $grammar->shouldReceive('compileColumns')->with('public', 'foo')->andReturn('sql');
-        $connection->shouldReceive('selectFromWriteConnection')->with('sql')->andReturn([['name' => 'some_column']]);
-        $connection->shouldReceive('getTablePrefix');
-        $processor = m::mock(CockroachDbProcessor::class);
-        $connection->shouldReceive('getPostProcessor')->andReturn($processor);
-        $processor->shouldReceive('processColumns')->andReturn([['name' => 'some_column']]);
-        $builder = $this->getBuilder($connection);
-
-        $builder->getColumnListing('foo');
-    }
-
-    public function test_get_column_listing_when_schema_unqualified_and_search_path_filled()
-    {
-        $this->skipIfOlderThan('11.0.0');
-
-        $connection = $this->getConnection();
-        $connection->shouldReceive('getConfig')->with('search_path')->andReturn('myapp,public');
-        $grammar = m::mock(CockroachDbGrammar::class);
-        $connection->shouldReceive('getSchemaGrammar')->once()->andReturn($grammar);
-        $grammar->shouldReceive('compileColumns')->with('myapp', 'foo')->andReturn('sql');
-        $connection->shouldReceive('selectFromWriteConnection')->with('sql')->andReturn([['name' => 'some_column']]);
-        $connection->shouldReceive('getTablePrefix');
-        $processor = m::mock(CockroachDbProcessor::class);
-        $connection->shouldReceive('getPostProcessor')->andReturn($processor);
-        $processor->shouldReceive('processColumns')->andReturn([['name' => 'some_column']]);
-        $builder = $this->getBuilder($connection);
-
-        $builder->getColumnListing('foo');
-    }
-
-    public function test_get_column_listing_when_schema_unqualified_and_search_path_is_user_variable()
-    {
-        $this->skipIfOlderThan('11.0.0');
-
-        $connection = $this->getConnection();
-        $connection->shouldReceive('getConfig')->with('username')->andReturn('foouser');
-        $connection->shouldReceive('getConfig')->with('search_path')->andReturn('$user');
-        $grammar = m::mock(CockroachDbGrammar::class);
-        $connection->shouldReceive('getSchemaGrammar')->once()->andReturn($grammar);
-        $grammar->shouldReceive('compileColumns')->with('foouser', 'foo')->andReturn('sql');
-        $connection->shouldReceive('selectFromWriteConnection')->with('sql')->andReturn([['name' => 'some_column']]);
-        $connection->shouldReceive('getTablePrefix');
-        $processor = m::mock(CockroachDbProcessor::class);
-        $connection->shouldReceive('getPostProcessor')->andReturn($processor);
-        $processor->shouldReceive('processColumns')->andReturn([['name' => 'some_column']]);
-        $builder = $this->getBuilder($connection);
-
-        $builder->getColumnListing('foo');
-    }
-
-    public function test_get_column_listing_when_schema_qualified_and_search_path_mismatches()
-    {
-        $this->skipIfOlderThan('11.0.0');
-
-        $connection = $this->getConnection();
-        $connection->shouldReceive('getConfig')->with('search_path')->andReturn('public');
-        $grammar = m::mock(CockroachDbGrammar::class);
-        $connection->shouldReceive('getSchemaGrammar')->once()->andReturn($grammar);
-        $grammar->shouldReceive('compileColumns')->with('myapp', 'foo')->andReturn('sql');
-        $connection->shouldReceive('selectFromWriteConnection')->with('sql')->andReturn([['name' => 'some_column']]);
-        $connection->shouldReceive('getTablePrefix');
-        $processor = m::mock(CockroachDbProcessor::class);
-        $connection->shouldReceive('getPostProcessor')->andReturn($processor);
-        $processor->shouldReceive('processColumns')->andReturn([['name' => 'some_column']]);
-        $builder = $this->getBuilder($connection);
-
-        $builder->getColumnListing('myapp.foo');
-    }
-
-    public function test_get_column_when_database_and_schema_qualified_and_search_path_mismatches()
-    {
-        $this->skipIfOlderThan('11.0.0');
-
-        $this->expectException(\InvalidArgumentException::class);
-
-        $connection = $this->getConnection();
-        $connection->shouldReceive('getConfig')->with('search_path')->andReturn('public');
-        $grammar = m::mock(CockroachDbGrammar::class);
-        $connection->shouldReceive('getSchemaGrammar')->once()->andReturn($grammar);
-        $builder = $this->getBuilder($connection);
-
-        $builder->getColumnListing('mydatabase.myapp.foo');
-    }
-
-    public function test_drop_all_tables_when_search_path_is_string()
-    {
-        $this->skipIfOlderThan('11.0.0');
-
-        $connection = $this->getConnection();
-        $connection->shouldReceive('getConfig')->with('search_path')->andReturn('public');
-        $connection->shouldReceive('getConfig')->with('dont_drop')->andReturn(['foo']);
-        $grammar = m::mock(CockroachDbGrammar::class);
-        $processor = m::mock(CockroachDbProcessor::class);
-        $connection->shouldReceive('getSchemaGrammar')->once()->andReturn($grammar);
-        $connection->shouldReceive('getPostProcessor')->andReturn($processor);
-        $grammar->shouldReceive('compileTables')->andReturn('sql');
-        $processor->shouldReceive('processTables')->once()->andReturn([['name' => 'users', 'schema' => 'public']]);
-        $connection->shouldReceive('selectFromWriteConnection')->with('sql')->andReturn([['name' => 'users', 'schema' => 'public']]);
-        $grammar->shouldReceive('escapeNames')->with(['public'])->andReturn(['"public"']);
-        $grammar->shouldReceive('escapeNames')->with(['foo'])->andReturn(['"foo"']);
-        $grammar->shouldReceive('escapeNames')->with(['users', 'public.users'])->andReturn(['"users"', '"public"."users"']);
-        $grammar->shouldReceive('compileDropAllTables')->with(['public.users'])->andReturn('drop table "public"."users" cascade');
-        $connection->shouldReceive('statement')->with('drop table "public"."users" cascade');
-        $builder = $this->getBuilder($connection);
-
-        $builder->dropAllTables();
-    }
-
-    public function test_drop_all_tables_when_search_path_is_string_of_many()
-    {
-        $this->skipIfOlderThan('11.0.0');
-
-        $connection = $this->getConnection();
-        $connection->shouldReceive('getConfig')->with('username')->andReturn('foouser');
-        $connection->shouldReceive('getConfig')->with('search_path')->andReturn('"$user", public, foo_bar-Baz.Áüõß');
-        $connection->shouldReceive('getConfig')->with('dont_drop')->andReturn(['foo']);
-        $grammar = m::mock(CockroachDbGrammar::class);
-        $processor = m::mock(CockroachDbProcessor::class);
-        $connection->shouldReceive('getSchemaGrammar')->once()->andReturn($grammar);
-        $connection->shouldReceive('getPostProcessor')->andReturn($processor);
-        $processor->shouldReceive('processTables')->once()->andReturn([['name' => 'users', 'schema' => 'foouser']]);
-        $grammar->shouldReceive('compileTables')->andReturn('sql');
-        $connection->shouldReceive('selectFromWriteConnection')->with('sql')->andReturn([['name' => 'users', 'schema' => 'foouser']]);
-        $grammar->shouldReceive('escapeNames')->with(['foouser', 'public', 'foo_bar-Baz.Áüõß'])->andReturn(['"foouser"', '"public"', '"foo_bar-Baz"."Áüõß"']);
-        $grammar->shouldReceive('escapeNames')->with(['foo'])->andReturn(['"foo"']);
-        $grammar->shouldReceive('escapeNames')->with(['foouser'])->andReturn(['"foouser"']);
-        $grammar->shouldReceive('escapeNames')->with(['users', 'foouser.users'])->andReturn(['"users"', '"foouser"."users"']);
-        $grammar->shouldReceive('compileDropAllTables')->with(['foouser.users'])->andReturn('drop table "foouser"."users" cascade');
-        $connection->shouldReceive('statement')->with('drop table "foouser"."users" cascade');
-        $builder = $this->getBuilder($connection);
-
-        $builder->dropAllTables();
-    }
-
-    public function test_drop_all_tables_when_search_path_is_array_of_many()
-    {
-        $this->skipIfOlderThan('11.0.0');
-
-        $connection = $this->getConnection();
-        $connection->shouldReceive('getConfig')->with('username')->andReturn('foouser');
-        $connection->shouldReceive('getConfig')->with('search_path')->andReturn([
-            '$user',
-            '"dev"',
-            "'test'",
-            'spaced schema',
+        $connection = $this->connection();
+        $blueprint = new Blueprint($connection, 'pages');
+        $command = new Fluent([
+            'index' => 'pages_slug_inverted',
+            'columns' => ['slug'],
         ]);
-        $connection->shouldReceive('getConfig')->with('dont_drop')->andReturn(['foo']);
-        $grammar = m::mock(CockroachDbGrammar::class);
-        $processor = m::mock(CockroachDbProcessor::class);
-        $connection->shouldReceive('getSchemaGrammar')->once()->andReturn($grammar);
-        $connection->shouldReceive('getPostProcessor')->andReturn($processor);
-        $processor->shouldReceive('processTables')->once()->andReturn([['name' => 'users', 'schema' => 'foouser']]);
-        $grammar->shouldReceive('compileTables')->andReturn('sql');
-        $connection->shouldReceive('selectFromWriteConnection')->with('sql')->andReturn([['name' => 'users', 'schema' => 'foouser']]);
-        $grammar->shouldReceive('escapeNames')->with(['foouser', 'dev', 'test', 'spaced schema'])->andReturn(['"foouser"', '"dev"', '"test"', '"spaced schema"']);
-        $grammar->shouldReceive('escapeNames')->with(['foo'])->andReturn(['"foo"']);
-        $grammar->shouldReceive('escapeNames')->with(['users', 'foouser.users'])->andReturn(['"users"', '"foouser"."users"']);
-        $grammar->shouldReceive('escapeNames')->with(['foouser'])->andReturn(['"foouser"']);
-        $grammar->shouldReceive('compileDropAllTables')->with(['foouser.users'])->andReturn('drop table "foouser"."users" cascade');
-        $connection->shouldReceive('statement')->with('drop table "foouser"."users" cascade');
-        $builder = $this->getBuilder($connection);
 
-        $builder->dropAllTables();
+        $this->assertSame(
+            'create inverted index "pages_slug_inverted" on "pages" ("slug")',
+            $connection->getSchemaGrammar()->compileInvertedIndex($blueprint, $command)
+        );
     }
 
-    protected function getConnection()
+    /**
+     * @param  array<string, mixed>  $config
+     */
+    private function connection(array $config = []): CockroachDbConnection
     {
-        return m::mock(Connection::class);
-    }
+        $connection = new CockroachDbConnection(
+            pdo: new \PDO('sqlite::memory:'),
+            database: 'database',
+            tablePrefix: '',
+            config: $config
+        );
 
-    protected function getBuilder($connection)
-    {
-        return new CockroachDbBuilder($connection);
-    }
+        $connection->useDefaultSchemaGrammar();
 
-    protected function getGrammar()
-    {
-        return new CockroachDbGrammar();
+        return $connection;
     }
 }

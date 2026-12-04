@@ -10,40 +10,22 @@ on:
 jobs:
   test:
     if: github.event_name != 'schedule' || github.repository == 'ylsideas/cockroachdb-laravel'
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        os: [ ubuntu-latest ]
-        php: [ 8.2, 8.3 ]
-        laravel: [ 11.*, 10.*, 9.* ]
-        cockroachdb: [ v22.2.17, v23.2.2 ]
+        php: [ 8.4, 8.5 ]
+        cockroachdb: [ v25.4.22, v26.4.2 ]
         dependencies: [ stable, lowest ]
-        include:
-          - laravel: 11.*
-            testbench: ^9.0
-          - laravel: 10.*
-            testbench: ^8.0
-          - laravel: 9.*
-            testbench: ^7.0
-          - php: 8.2
-            dependencies: lowest
-            dotenv: ^5.5.0
-            carbon: ^2.62.1
-          - php: 8.3
-            dependencies: lowest
-            dotenv: ^5.5.0
-            carbon: ^2.62.1
 
-
-    name: P${{ matrix.php }} - L${{ matrix.laravel }} - ${{ matrix.dependencies }} - crdb.${{ matrix.cockroachdb }} ${{ matrix.os }}
+    name: P${{ matrix.php }} - ${{ matrix.dependencies }} - crdb.${{ matrix.cockroachdb }}
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
 
       - name: Run CockroachDB Service
-        run: docker-compose up -d
+        run: docker compose up -d
         env:
           VERSION: ${{ matrix.cockroachdb }}
 
@@ -60,28 +42,13 @@ jobs:
           echo "::add-matcher::${{ runner.tool_cache }}/php.json"
           echo "::add-matcher::${{ runner.tool_cache }}/phpunit.json"
 
-      - name: Require Laravel Version
-        run: >
-          composer require
-          "laravel/framework:${{ matrix.laravel }}" "orchestra/testbench:${{ matrix.testbench }}"
-          --no-interaction --no-update
-
-      - name: Require Minimum Packages for version
-        if: ${{ (matrix.php == '8.2' || matrix.php == '8.3') && matrix.dependencies == 'lowest' }}
-        run: >
-          composer require
-          "vlucas/phpdotenv:${{ matrix.dotenv }}" "nesbot/carbon:${{ matrix.carbon }}"
-          --no-interaction --no-update
-
       - name: Install dependencies
         uses: ramsey/composer-install@v4
         with:
           dependency-versions: ${{ matrix.dependencies }}
-          composer-options: ${{ matrix.composer-options }}
 
       - name: Configure Database
-        run: |
-          php ./database.php
+        run: php ./database.php
 
       - name: Execute tests
         run: vendor/bin/pest

@@ -15,14 +15,14 @@ jobs:
         uses: actions/checkout@v6
 
       - name: Run CockroachDB Service
-        run: docker-compose up -d
+        run: docker compose up -d
         env:
-          VERSION: v23.1.13
+          VERSION: v26.4.2
 
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
         with:
-          php-version: 8.3
+          php-version: 8.4
           extensions: dom, curl, libxml, mbstring, zip, pcntl, pdo, pdo_pgsql
           tools: composer:v2
           coverage: pcov
@@ -33,7 +33,9 @@ jobs:
         run: php ./database.php
 
       - name: Execute tests
-        run: vendor/bin/pest
+        run: |
+          mkdir -p build/logs
+          vendor/bin/pest --coverage-clover build/logs/clover.xml
 
       - uses: codecov/codecov-action@v6
         with:
