@@ -1,7 +1,6 @@
-version: '3'
 services:
   crdb:
-    image: "cockroachdb/cockroach:${VERSION:-v23.2.2}"
+    image: "cockroachdb/cockroach:${VERSION:-v26.4.2}"
     ports:
       - "26257:26257"
       - "8080:8080"

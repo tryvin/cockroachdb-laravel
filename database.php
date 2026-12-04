@@ -13,9 +13,21 @@ $options = [
 
 $dsn = "pgsql:host=$host;port=26257;dbname=$db";
 
-try {
-    $pdo = new PDO($dsn, $user, $pass, $options);
+for ($attempt = 1; ; $attempt++) {
+    try {
+        $pdo = new PDO($dsn, $user, $pass, $options);
 
+        break;
+    } catch (PDOException $exception) {
+        if ($attempt >= 30) {
+            exit('Failed to connect to CockroachDB: ' . $exception->getMessage() . PHP_EOL);
+        }
+
+        sleep(2);
+    }
+}
+
+try {
     $pdo->exec(<<<heredoc
         DROP DATABASE IF EXISTS forge;
         DROP USER IF EXISTS forge;
@@ -40,7 +52,7 @@ try {
     }
 
 } catch (PDOException $exception) {
-    exit('Failed to creating database: ' . $exception->getMessage() . PHP_EOL);
+    exit('Failed to create the database: ' . $exception->getMessage() . PHP_EOL);
 }
 
 echo 'Database & User created' . PHP_EOL;
